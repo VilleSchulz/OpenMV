@@ -36,8 +36,9 @@ class CameraLepton(Camera):
             self.csi1.snapshot(time=self.cam_config.lepton_stabilization_ms())
         )
 
-        # tracks used for vector detection
+        # Tracks used for vector detection and previous frame for frame differencing.
         self._tracks = []
+        self._prev_frame = None
 
         self._ffc_active = False
         self._ffc_recovery_until = None
@@ -71,7 +72,18 @@ class CameraLepton(Camera):
         if not img:
             return False
 
-        blobs = self._find_blobs(img)
+        # Store the first frame as the reference before running frame differencing.
+        if self._prev_frame is None:
+            self._prev_frame = img.copy()
+            return False
+
+        # Subtract the previous frame so static warm background cancels out and
+        # only pixels that warmed up since the previous frame remain.
+        diff = img.copy()
+        diff.sub(self._prev_frame)
+        self._prev_frame = img.copy()
+
+        blobs = self._find_blobs(diff)
         self._update_tracks(blobs)
 
         linear_count = 0
@@ -268,8 +280,11 @@ class CameraLepton(Camera):
         if self._ffc_recovery_until is not None:
             if time.ticks_diff(self._ffc_recovery_until, now) > 0:
                 return True
-            # Recovery has finished; allow blob detection to resume.
+            # Recovery has finished; reset frame-difference state and allow
+            # blob detection to resume from a fresh thermal reference.
             self._ffc_recovery_until = None
+            self._prev_frame = None
+            self._tracks = []
             # Skip the current motion check so the first detection after
             # recovery starts from a stable thermal image.
             return True
@@ -295,6 +310,9 @@ class CameraLepton(Camera):
             duration_ms
         )
         file_manager.patch_mjpeg_index(self.filename_lepton)
+        # Clear frame-difference reference and tracks before resuming idle monitoring.
+        self._prev_frame = None
+        self._tracks = []
 
     def frame_interval_ms(self):
         return self._frame_interval_ms
